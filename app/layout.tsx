@@ -9,28 +9,25 @@ import { SoundProvider } from '@/components/sound/sound-context';
 
 const fraunces = Fraunces({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
   variable: '--font-fraunces',
   display: 'swap',
 });
 
 const dmSans = DM_Sans({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
   variable: '--font-dm-sans',
   display: 'swap',
 });
 
 const caveat = Caveat({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
   variable: '--font-caveat',
   display: 'swap',
 });
 
 const specialElite = Special_Elite({
   subsets: ['latin'],
-  weight: ['400'],
+  weight: '400',
   variable: '--font-typewriter',
   display: 'swap',
 });
@@ -91,7 +88,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${fraunces.variable} ${dmSans.variable} ${caveat.variable} ${specialElite.variable} ${courierPrime.variable}`} suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`${fraunces.variable} ${dmSans.variable} ${caveat.variable} ${specialElite.variable} ${courierPrime.variable}`}
+      suppressHydrationWarning
+    >
       <body className="min-h-dvh bg-cream text-ink antialiased" suppressHydrationWarning>
         <AppProviders>
           <SoundProvider>
@@ -106,3 +107,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     </html>
   );
 }
+```[cite: 9]
+
+After saving and pushing, redeploy on Vercel with **Use existing Build Cache** unchecked.
