@@ -107,6 +107,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     </html>
   );
 }
-```[cite: 9]
+```[cite: 1]
 
 After saving and pushing, redeploy on Vercel with **Use existing Build Cache** unchecked.
