@@ -1,0 +1,6 @@
+{
+  "name": "Daybloom",
+  "description": "A cozy, illustrated personal life planner, habit tracker, wellness companion, meal planner, library, and finance journal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
