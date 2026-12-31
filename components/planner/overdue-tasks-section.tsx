@@ -3,29 +3,33 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CalendarArrowUp, Check, ChevronDown, Clock, Star, Trash2 } from 'lucide-react';
-import { formatOverdueLabel } from '@/lib/format';
+import { formatOverdueLabel, formatTimeString } from '@/lib/format';
 import type { Task } from '@/lib/types';
 
 interface OverdueTasksSectionProps {
   tasks: Task[];
   defaultExpanded?: boolean;
   compact?: boolean;
+  timeFormat?: '12h' | '24h';
   onMoveAllToToday: () => Promise<void>;
   onMoveOneToToday: (taskId: string) => Promise<void>;
   onToggleTask: (taskId: string) => Promise<void>;
   onToggleTopThree?: (task: Task) => Promise<void>;
   onDeleteTask?: (taskId: string) => Promise<void>;
+  onEditTask?: (task: Task) => void;
 }
 
 export function OverdueTasksSection({
   tasks,
   defaultExpanded = true,
   compact = false,
+  timeFormat = '12h',
   onMoveAllToToday,
   onMoveOneToToday,
   onToggleTask,
   onToggleTopThree,
   onDeleteTask,
+  onEditTask,
 }: OverdueTasksSectionProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [movingAll, setMovingAll] = useState(false);
@@ -133,12 +137,34 @@ export function OverdueTasksSection({
                             {t.completed && <Check className="w-3 h-3 stroke-[2.5] text-[#789783]" />}
                           </button>
 
-                          <div className="flex-1 min-w-0">
+                          <div
+                            className={`flex-1 min-w-0 ${onEditTask ? 'cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789783]/60' : ''}`}
+                            role={onEditTask ? 'button' : undefined}
+                            tabIndex={onEditTask ? 0 : undefined}
+                            onClick={onEditTask ? () => onEditTask(t) : undefined}
+                            onKeyDown={
+                              onEditTask
+                                ? (e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      onEditTask(t);
+                                    }
+                                  }
+                                : undefined
+                            }
+                            title={onEditTask ? 'Click to edit task' : undefined}
+                          >
                             <p className={`${compact ? 'text-xs' : 'text-sm'} font-medium text-ink leading-snug truncate`}>
                               {t.title}
                             </p>
                             <p className="text-[11px] text-[#A24E41] dark:text-[#E8A59A] mt-0.5 tabular-nums flex items-center gap-1.5 flex-wrap">
                               <span className="font-medium">{formatOverdueLabel(t.date)}</span>
+                              {t.startTime && (
+                                <span className="text-ink-muted">
+                                  · {formatTimeString(t.startTime, timeFormat)}
+                                  {t.endTime ? `–${formatTimeString(t.endTime, timeFormat)}` : ''}
+                                </span>
+                              )}
                               {!compact && (
                                 <span className="text-ink-muted">
                                   · {t.category} · {t.priority}

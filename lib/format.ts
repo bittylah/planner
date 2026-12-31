@@ -64,14 +64,49 @@ export function formatOverdueLabel(isoDate: string): string {
 }
 
 export function formatHour(hour: number, fmt: TimeFormatOption = '12h'): string {
-  const h = Math.floor(hour);
-  const m = Math.round((hour - h) * 60);
+  const totalMinutes = Math.round(hour * 60);
+  const clamped = ((totalMinutes % (24 * 60)) + 24 * 60) % (24 * 60);
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
   if (fmt === '24h') {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
   const suffix = h >= 12 ? 'pm' : 'am';
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return m === 0 ? `${h12} ${suffix}` : `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
+export function hourFloatToTimeInput(hour: number): string {
+  const totalMinutes = Math.max(0, Math.min(23 * 60 + 59, Math.round(hour * 60)));
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function timeInputToHourFloat(value: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (Number.isNaN(h) || Number.isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return null;
+  }
+  return h + m / 60;
+}
+
+export function formatDuration(durationHours: number): string {
+  const totalMinutes = Math.max(1, Math.round(durationHours * 60));
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+export function formatTimeString(hhmm: string, fmt: TimeFormatOption = '12h'): string {
+  const parsed = timeInputToHourFloat(hhmm);
+  if (parsed === null) return hhmm;
+  return formatHour(parsed, fmt);
 }
 
 export function calculateSleepHours(bedtime: string, wakeTime: string): number {

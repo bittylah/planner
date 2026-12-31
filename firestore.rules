@@ -163,7 +163,7 @@ service cloud.firestore {
         && isOptString(data, 'description', 600)
         && data.date is string && data.date.size() <= 20
         && (data.startHour is int || data.startHour is float) && data.startHour >= 0 && data.startHour <= 24
-        && (data.durationHours is int || data.durationHours is float) && data.durationHours >= 0.25 && data.durationHours <= 24
+        && (data.durationHours is int || data.durationHours is float) && data.durationHours >= 0.01 && data.durationHours <= 24
         && data.category is string && data.category.size() <= 40
         && data.color is string && data.color.size() <= 30
         && data.allDay is bool

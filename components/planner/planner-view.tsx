@@ -34,14 +34,22 @@ import {
   labelClass,
   primaryBtnClass,
 } from '@/components/ui/primitives';
-import { dateKey, formatHour, todayKey } from '@/lib/format';
+import {
+  dateKey,
+  formatDuration,
+  formatHour,
+  formatTimeString,
+  hourFloatToTimeInput,
+  timeInputToHourFloat,
+  todayKey,
+} from '@/lib/format';
 import { EVENT_CATEGORIES, EVENT_COLORS, type PlannerEvent, type Task } from '@/lib/types';
 import { OverdueTasksSection } from '@/components/planner/overdue-tasks-section';
 import { RemainingTimeStrip } from '@/components/planner/remaining-time-strip';
 import { sfx } from '@/lib/sound-engine';
 
 type CalendarView = 'day' | 'week' | 'month' | 'agenda';
-const HOURS = Array.from({ length: 16 }, (_, i) => i + 7); // 7 am – 10 pm (rows cover 7:00 – 23:00)
+const HOURS = Array.from({ length: 24 }, (_, i) => i); // 12:00 AM – 11:59 PM (rows cover 0:00 – 24:00)
 const GRID_START_HOUR = HOURS[0];
 const GRID_END_HOUR = HOURS[HOURS.length - 1] + 1;
 const HOUR_ROW_HEIGHT = 56; // matches Tailwind h-14
@@ -59,7 +67,7 @@ function layoutDayEvents(dayEvents: PlannerEvent[]): PositionedEvent[] {
     .filter((ev) => !ev.allDay)
     .map((ev) => {
       const start = Math.max(GRID_START_HOUR, ev.startHour);
-      const end = Math.min(GRID_END_HOUR, ev.startHour + Math.max(0.25, ev.durationHours));
+      const end = Math.min(GRID_END_HOUR, ev.startHour + Math.max(1 / 60, ev.durationHours));
       return { ev, start, end };
     })
     .filter(({ start, end }) => end > start)
@@ -73,8 +81,8 @@ function layoutDayEvents(dayEvents: PlannerEvent[]): PositionedEvent[] {
     if (cluster.length === 0) return;
     const colCount = Math.max(...cluster.map((c) => c.col)) + 1;
     for (const item of cluster) {
-      const topPx = (item.start - GRID_START_HOUR) * HOUR_ROW_HEIGHT + 1;
-      const heightPx = Math.max(28, (item.end - item.start) * HOUR_ROW_HEIGHT - 3);
+      const topPx = (item.start - GRID_START_HOUR) * HOUR_ROW_HEIGHT;
+      const heightPx = Math.max(20, (item.end - item.start) * HOUR_ROW_HEIGHT - 1);
       positioned.push({
         event: item.ev,
         topPx,
@@ -131,20 +139,35 @@ export function PlannerView() {
   const [evTitle, setEvTitle] = useState('');
   const [evDesc, setEvDesc] = useState('');
   const [evDate, setEvDate] = useState(todayKey());
-  const [evStart, setEvStart] = useState('9');
-  const [evDur, setEvDur] = useState('1');
+  const [evStartTime, setEvStartTime] = useState('09:00');
+  const [evEndTime, setEvEndTime] = useState('10:00');
+  const [evTimeError, setEvTimeError] = useState<string | null>(null);
   const [evCategory, setEvCategory] = useState('Work');
   const [evRecurrence, setEvRecurrence] = useState<'none' | 'daily' | 'weekly' | 'monthly'>('none');
   const [evLocation, setEvLocation] = useState('');
   const [evAllDay, setEvAllDay] = useState(false);
   const [deletingEvent, setDeletingEvent] = useState<PlannerEvent | null>(null);
 
-  // Task form
+  // Task form & edit modal
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskCat, setNewTaskCat] = useState('Personal');
   const [newTaskPriority, setNewTaskPriority] = useState<'low' | 'medium' | 'high'>('medium');
   const [newTaskDate, setNewTaskDate] = useState(todayKey());
   const [showCompletedTasks, setShowCompletedTasks] = useState(true);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [tkTitle, setTkTitle] = useState('');
+  const [tkDesc, setTkDesc] = useState('');
+  const [tkNotes, setTkNotes] = useState('');
+  const [tkDate, setTkDate] = useState(todayKey());
+  const [tkStartTime, setTkStartTime] = useState('');
+  const [tkEndTime, setTkEndTime] = useState('');
+  const [tkTimeError, setTkTimeError] = useState<string | null>(null);
+  const [tkCategory, setTkCategory] = useState('Personal');
+  const [tkPriority, setTkPriority] = useState<'low' | 'medium' | 'high'>('medium');
+  const [tkCompleted, setTkCompleted] = useState(false);
+  const [tkTopThree, setTkTopThree] = useState(false);
+  const [deletingTask, setDeletingTask] = useState<Task | null>(null);
 
   const weekDays = useMemo(() => {
     const start = startOfWeek(cursorDate, { weekStartsOn });
@@ -210,12 +233,15 @@ export function PlannerView() {
   }, [tasks, categoryFilter, showCompletedTasks, todayStr]);
 
   const openCreateEvent = (dateStr?: string, startHour?: number) => {
+    const startH = startHour ?? 9;
+    const endH = Math.min(23 + 59 / 60, startH + 1);
     setEditingEvent(null);
     setEvTitle('');
     setEvDesc('');
     setEvDate(dateStr || todayKey());
-    setEvStart(String(startHour ?? 9));
-    setEvDur('1');
+    setEvStartTime(hourFloatToTimeInput(startH));
+    setEvEndTime(hourFloatToTimeInput(endH));
+    setEvTimeError(null);
     setEvCategory('Personal');
     setEvRecurrence('none');
     setEvLocation('');
@@ -224,12 +250,14 @@ export function PlannerView() {
   };
 
   const openEditEvent = (ev: PlannerEvent) => {
+    const endH = Math.min(23 + 59 / 60, ev.startHour + Math.max(1 / 60, ev.durationHours));
     setEditingEvent(ev);
     setEvTitle(ev.title);
     setEvDesc(ev.description || '');
     setEvDate(ev.date);
-    setEvStart(String(ev.startHour));
-    setEvDur(String(ev.durationHours));
+    setEvStartTime(hourFloatToTimeInput(ev.startHour));
+    setEvEndTime(hourFloatToTimeInput(endH));
+    setEvTimeError(null);
     setEvCategory(ev.category);
     setEvRecurrence(ev.recurrence);
     setEvLocation(ev.location || '');
@@ -240,13 +268,34 @@ export function PlannerView() {
   const handleSaveEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!evTitle.trim()) return;
+
+    let startHour = 0;
+    let durationHours = 24;
+    if (!evAllDay) {
+      const parsedStart = timeInputToHourFloat(evStartTime);
+      const parsedEnd = timeInputToHourFloat(evEndTime);
+      if (parsedStart === null || parsedEnd === null) {
+        setEvTimeError('Enter valid start and end times.');
+        return;
+      }
+      const startMins = Math.round(parsedStart * 60);
+      const endMins = Math.round(parsedEnd * 60);
+      if (endMins <= startMins) {
+        setEvTimeError('End time must be after start time.');
+        return;
+      }
+      startHour = startMins / 60;
+      durationHours = (endMins - startMins) / 60;
+    }
+
+    setEvTimeError(null);
     await saveEvent(
       {
         title: evTitle.trim().slice(0, 160),
         description: evDesc.trim().slice(0, 600),
         date: evDate,
-        startHour: Math.max(0, Math.min(23.5, Number(evStart) || 9)),
-        durationHours: Math.max(0.25, Math.min(24, Number(evDur) || 1)),
+        startHour,
+        durationHours,
         category: evCategory,
         color: EVENT_COLORS[evCategory] || '#789783',
         allDay: evAllDay,
@@ -295,6 +344,58 @@ export function PlannerView() {
       isTopThree: false,
     });
     setNewTaskTitle('');
+  };
+
+  const openEditTask = (t: Task) => {
+    sfx.microTick(1.02);
+    setEditingTask(t);
+    setTkTitle(t.title);
+    setTkDesc(t.description || '');
+    setTkNotes(t.notes || '');
+    setTkDate(t.date);
+    setTkStartTime(t.startTime || '');
+    setTkEndTime(t.endTime || '');
+    setTkTimeError(null);
+    setTkCategory(t.category || 'Personal');
+    setTkPriority(t.priority || 'medium');
+    setTkCompleted(Boolean(t.completed));
+    setTkTopThree(Boolean(t.isTopThree));
+    setTaskModalOpen(true);
+  };
+
+  const handleSaveTaskEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTask || !tkTitle.trim()) return;
+
+    if (tkStartTime && tkEndTime) {
+      const s = timeInputToHourFloat(tkStartTime);
+      const en = timeInputToHourFloat(tkEndTime);
+      if (s !== null && en !== null && Math.round(en * 60) <= Math.round(s * 60)) {
+        setTkTimeError('End time must be after start time.');
+        return;
+      }
+    }
+
+    setTkTimeError(null);
+    await saveTask(
+      {
+        title: tkTitle.trim().slice(0, 160),
+        description: tkDesc.trim().slice(0, 600),
+        date: tkDate,
+        startTime: tkStartTime.trim().slice(0, 10),
+        endTime: tkEndTime.trim().slice(0, 10),
+        category: tkCategory,
+        priority: tkPriority,
+        color: EVENT_COLORS[tkCategory] || editingTask.color || '#789783',
+        completed: tkCompleted,
+        isTopThree: tkTopThree,
+        linkedGoalId: editingTask.linkedGoalId,
+        notes: tkNotes.trim().slice(0, 600),
+      },
+      editingTask.id
+    );
+    setTaskModalOpen(false);
+    setEditingTask(null);
   };
 
   const toggleTopThree = async (t: Task) => {
@@ -500,7 +601,9 @@ export function PlannerView() {
                                 e.stopPropagation();
                                 openEditEvent(ev);
                               }}
-                              className="absolute rounded-xl px-2.5 py-1.5 text-white shadow-xs cursor-pointer hover:brightness-105 transition-all overflow-hidden"
+                              className={`absolute rounded-xl px-2.5 text-white shadow-xs cursor-pointer hover:brightness-105 transition-all overflow-hidden ${
+                                heightPx < 36 ? 'py-0.5 flex items-center gap-1.5' : 'py-1.5'
+                              }`}
                               style={{
                                 top: `${topPx}px`,
                                 height: `${heightPx}px`,
@@ -512,9 +615,17 @@ export function PlannerView() {
                               <p className="text-xs font-semibold truncate leading-tight">
                                 {ev.title}
                               </p>
-                              <p className="text-[10px] opacity-85 tabular-nums truncate">
-                                {formatHour(ev.startHour, timeFmt)} –{' '}
-                                {formatHour(ev.startHour + ev.durationHours, timeFmt)}
+                              <p
+                                className={`text-[10px] opacity-85 tabular-nums truncate ${
+                                  heightPx < 36 ? 'shrink-0' : ''
+                                }`}
+                              >
+                                {heightPx < 36
+                                  ? formatHour(ev.startHour, timeFmt)
+                                  : `${formatHour(ev.startHour, timeFmt)} – ${formatHour(
+                                      ev.startHour + ev.durationHours,
+                                      timeFmt
+                                    )}`}
                               </p>
                             </div>
                           );
@@ -599,7 +710,11 @@ export function PlannerView() {
                             e.stopPropagation();
                             openEditEvent(ev);
                           }}
-                          className="absolute rounded-xl px-3.5 py-2 text-white shadow-sm cursor-pointer hover:brightness-105 transition-all overflow-hidden flex flex-col justify-start"
+                          className={`absolute rounded-xl px-3.5 text-white shadow-sm cursor-pointer hover:brightness-105 transition-all overflow-hidden ${
+                            heightPx < 38
+                              ? 'py-0.5 flex items-center gap-2'
+                              : 'py-2 flex flex-col justify-start'
+                          }`}
                           style={{
                             top: `${topPx}px`,
                             height: `${heightPx}px`,
@@ -611,10 +726,14 @@ export function PlannerView() {
                           <p className="text-sm font-semibold leading-snug truncate">
                             {ev.title}
                           </p>
-                          <p className="text-xs opacity-90 tabular-nums truncate">
+                          <p
+                            className={`text-xs opacity-90 tabular-nums truncate ${
+                              heightPx < 38 ? 'shrink-0' : ''
+                            }`}
+                          >
                             {formatHour(ev.startHour, timeFmt)} –{' '}
                             {formatHour(ev.startHour + ev.durationHours, timeFmt)}
-                            {showMeta ? ` · ${ev.durationHours}h · ${ev.category}` : ''}
+                            {showMeta ? ` · ${formatDuration(ev.durationHours)} · ${ev.category}` : ''}
                           </p>
                           {ev.location && heightPx >= 72 && (
                             <p className="text-[11px] opacity-80 truncate mt-0.5 inline-flex items-center gap-1">
@@ -724,7 +843,9 @@ export function PlannerView() {
                             <span>{format(parseISO(ev.date), 'EEE, MMM d')}</span>
                             <span className="inline-flex items-center gap-1">
                               <Clock className="w-3 h-3" />
-                              {formatHour(ev.startHour, timeFmt)} · {ev.durationHours}h
+                              {formatHour(ev.startHour, timeFmt)} –{' '}
+                              {formatHour(ev.startHour + ev.durationHours, timeFmt)} ·{' '}
+                              {formatDuration(ev.durationHours)}
                             </span>
                             {ev.location && (
                               <span className="inline-flex items-center gap-1">
@@ -801,6 +922,7 @@ export function PlannerView() {
             <OverdueTasksSection
               tasks={overdueTasks}
               defaultExpanded
+              timeFormat={timeFmt}
               onMoveAllToToday={() =>
                 rescheduleTasksToDate(
                   overdueTasks.map((t) => t.id),
@@ -811,6 +933,7 @@ export function PlannerView() {
               onToggleTask={toggleTask}
               onToggleTopThree={toggleTopThree}
               onDeleteTask={deleteTask}
+              onEditTask={openEditTask}
             />
 
             {/* Today */}
@@ -831,7 +954,7 @@ export function PlannerView() {
                       className={`group flex items-start gap-2.5 p-3 rounded-xl border transition-colors ${
                         t.completed
                           ? 'bg-sand/40 border-transparent opacity-70'
-                          : 'bg-cream/60 border-line'
+                          : 'bg-cream/60 border-line hover:border-ink-muted/35'
                       }`}
                     >
                       <button
@@ -846,7 +969,19 @@ export function PlannerView() {
                       >
                         {t.completed && <Check className="w-3 h-3 stroke-[2.5]" />}
                       </button>
-                      <div className="flex-1 min-w-0">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openEditTask(t)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openEditTask(t);
+                          }
+                        }}
+                        title="Click to edit task"
+                        className="flex-1 min-w-0 cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789783]/60"
+                      >
                         <p
                           className={`text-sm leading-snug ${
                             t.completed ? 'line-through text-ink-muted' : 'text-ink'
@@ -854,9 +989,24 @@ export function PlannerView() {
                         >
                           {t.title}
                         </p>
-                        <p className="text-[11px] text-ink-muted mt-0.5 tabular-nums">
-                          {t.category} · {t.priority}
+                        <p className="text-[11px] text-ink-muted mt-0.5 tabular-nums flex items-center gap-1.5 flex-wrap">
+                          {t.startTime && (
+                            <span className="inline-flex items-center gap-0.5 font-medium text-ink/80">
+                              <Clock className="w-2.5 h-2.5" />
+                              {formatTimeString(t.startTime, timeFmt)}
+                              {t.endTime ? `–${formatTimeString(t.endTime, timeFmt)}` : ''}
+                              {' ·'}
+                            </span>
+                          )}
+                          <span>
+                            {t.category} · {t.priority}
+                          </span>
                         </p>
+                        {t.description && (
+                          <p className="text-[11px] text-ink-muted/85 mt-1 line-clamp-1">
+                            {t.description}
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-center gap-0.5 opacity-70 group-hover:opacity-100">
                         <button
@@ -907,7 +1057,7 @@ export function PlannerView() {
                       className={`group flex items-start gap-2.5 p-3 rounded-xl border transition-colors ${
                         t.completed
                           ? 'bg-sand/40 border-transparent opacity-70'
-                          : 'bg-cream/60 border-line'
+                          : 'bg-cream/60 border-line hover:border-ink-muted/35'
                       }`}
                     >
                       <button
@@ -922,7 +1072,19 @@ export function PlannerView() {
                       >
                         {t.completed && <Check className="w-3 h-3 stroke-[2.5]" />}
                       </button>
-                      <div className="flex-1 min-w-0">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openEditTask(t)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openEditTask(t);
+                          }
+                        }}
+                        title="Click to edit task"
+                        className="flex-1 min-w-0 cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789783]/60"
+                      >
                         <p
                           className={`text-sm leading-snug ${
                             t.completed ? 'line-through text-ink-muted' : 'text-ink'
@@ -930,9 +1092,24 @@ export function PlannerView() {
                         >
                           {t.title}
                         </p>
-                        <p className="text-[11px] text-ink-muted mt-0.5 tabular-nums">
-                          {t.category} · {t.priority} · {t.date}
+                        <p className="text-[11px] text-ink-muted mt-0.5 tabular-nums flex items-center gap-1.5 flex-wrap">
+                          {t.startTime && (
+                            <span className="inline-flex items-center gap-0.5 font-medium text-ink/80">
+                              <Clock className="w-2.5 h-2.5" />
+                              {formatTimeString(t.startTime, timeFmt)}
+                              {t.endTime ? `–${formatTimeString(t.endTime, timeFmt)}` : ''}
+                              {' ·'}
+                            </span>
+                          )}
+                          <span>
+                            {t.category} · {t.priority} · {t.date}
+                          </span>
                         </p>
+                        {t.description && (
+                          <p className="text-[11px] text-ink-muted/85 mt-1 line-clamp-1">
+                            {t.description}
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-center gap-0.5 opacity-70 group-hover:opacity-100">
                         <button
@@ -986,11 +1163,24 @@ export function PlannerView() {
                       >
                         <Check className="w-3 h-3 stroke-[2.5]" />
                       </button>
-                      <div className="flex-1 min-w-0">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openEditTask(t)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openEditTask(t);
+                          }
+                        }}
+                        title="Click to edit task"
+                        className="flex-1 min-w-0 cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789783]/60"
+                      >
                         <p className="text-sm leading-snug line-through text-ink-muted">
                           {t.title}
                         </p>
                         <p className="text-[11px] text-ink-muted mt-0.5 tabular-nums">
+                          {t.startTime ? `${formatTimeString(t.startTime, timeFmt)} · ` : ''}
                           {t.category} · {t.priority} · {t.date}
                         </p>
                       </div>
@@ -1066,46 +1256,75 @@ export function PlannerView() {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className={labelClass}>Start hour</label>
-              <input
-                type="number"
-                step="0.25"
-                min="0"
-                max="23.5"
-                value={evStart}
-                onChange={(e) => setEvStart(e.target.value)}
-                className={`${inputClass} tabular-nums`}
-              />
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="ev-start-time" className={labelClass}>Start time</label>
+                <input
+                  id="ev-start-time"
+                  type="time"
+                  step={60}
+                  disabled={evAllDay}
+                  required={!evAllDay}
+                  value={evStartTime}
+                  onChange={(e) => {
+                    setEvStartTime(e.target.value);
+                    if (evTimeError) setEvTimeError(null);
+                  }}
+                  className={`${inputClass} tabular-nums disabled:opacity-50`}
+                />
+              </div>
+              <div>
+                <label htmlFor="ev-end-time" className={labelClass}>End time</label>
+                <input
+                  id="ev-end-time"
+                  type="time"
+                  step={60}
+                  disabled={evAllDay}
+                  required={!evAllDay}
+                  value={evEndTime}
+                  onChange={(e) => {
+                    setEvEndTime(e.target.value);
+                    if (evTimeError) setEvTimeError(null);
+                  }}
+                  className={`${inputClass} tabular-nums disabled:opacity-50`}
+                />
+              </div>
+              <div>
+                <label htmlFor="ev-repeat" className={labelClass}>Repeat</label>
+                <select
+                  id="ev-repeat"
+                  value={evRecurrence}
+                  onChange={(e) =>
+                    setEvRecurrence(e.target.value as 'none' | 'daily' | 'weekly' | 'monthly')
+                  }
+                  className={inputClass}
+                >
+                  <option value="none">None</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </div>
             </div>
-            <div>
-              <label className={labelClass}>Duration (h)</label>
-              <input
-                type="number"
-                step="0.25"
-                min="0.25"
-                max="12"
-                value={evDur}
-                onChange={(e) => setEvDur(e.target.value)}
-                className={`${inputClass} tabular-nums`}
-              />
-            </div>
-            <div>
-              <label className={labelClass}>Repeat</label>
-              <select
-                value={evRecurrence}
-                onChange={(e) =>
-                  setEvRecurrence(e.target.value as 'none' | 'daily' | 'weekly' | 'monthly')
+            {evTimeError ? (
+              <p className="text-[11px] font-medium text-[#B25C4F] dark:text-[#F0AEA2]">
+                {evTimeError}
+              </p>
+            ) : !evAllDay ? (
+              (() => {
+                const s = timeInputToHourFloat(evStartTime);
+                const en = timeInputToHourFloat(evEndTime);
+                if (s !== null && en !== null && Math.round(en * 60) > Math.round(s * 60)) {
+                  return (
+                    <p className="text-[11px] text-ink-muted tabular-nums">
+                      Duration: {formatDuration((Math.round(en * 60) - Math.round(s * 60)) / 60)}
+                    </p>
+                  );
                 }
-                className={inputClass}
-              >
-                <option value="none">None</option>
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
-                <option value="monthly">Monthly</option>
-              </select>
-            </div>
+                return null;
+              })()
+            ) : null}
           </div>
 
           <div>
@@ -1177,6 +1396,204 @@ export function PlannerView() {
         destructive
         onConfirm={async () => {
           if (deletingEvent) await deleteEvent(deletingEvent.id);
+        }}
+      />
+
+      {/* Edit Task Modal */}
+      <Modal
+        open={taskModalOpen}
+        onClose={() => {
+          setTaskModalOpen(false);
+          setEditingTask(null);
+        }}
+        title="Edit task"
+      >
+        <form onSubmit={(e) => void handleSaveTaskEdit(e)} className="space-y-4">
+          <div>
+            <label htmlFor="tk-title" className={labelClass}>Task title</label>
+            <input
+              id="tk-title"
+              type="text"
+              required
+              maxLength={160}
+              value={tkTitle}
+              onChange={(e) => setTkTitle(e.target.value)}
+              placeholder="e.g. Finish design review"
+              className={inputClass}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="tk-date" className={labelClass}>Date</label>
+              <input
+                id="tk-date"
+                type="date"
+                required
+                value={tkDate}
+                onChange={(e) => setTkDate(e.target.value)}
+                className={`${inputClass} tabular-nums`}
+              />
+            </div>
+            <div>
+              <label htmlFor="tk-category" className={labelClass}>Category</label>
+              <select
+                id="tk-category"
+                value={tkCategory}
+                onChange={(e) => setTkCategory(e.target.value)}
+                className={inputClass}
+              >
+                {EVENT_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+            <div className="col-span-2 sm:col-span-1">
+              <label htmlFor="tk-priority" className={labelClass}>Priority</label>
+              <select
+                id="tk-priority"
+                value={tkPriority}
+                onChange={(e) => setTkPriority(e.target.value as 'low' | 'medium' | 'high')}
+                className={inputClass}
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="tk-start-time" className={labelClass}>Start time (optional)</label>
+                <input
+                  id="tk-start-time"
+                  type="time"
+                  step={60}
+                  value={tkStartTime}
+                  onChange={(e) => {
+                    setTkStartTime(e.target.value);
+                    if (tkTimeError) setTkTimeError(null);
+                  }}
+                  className={`${inputClass} tabular-nums`}
+                />
+              </div>
+              <div>
+                <label htmlFor="tk-end-time" className={labelClass}>End time (optional)</label>
+                <input
+                  id="tk-end-time"
+                  type="time"
+                  step={60}
+                  value={tkEndTime}
+                  onChange={(e) => {
+                    setTkEndTime(e.target.value);
+                    if (tkTimeError) setTkTimeError(null);
+                  }}
+                  className={`${inputClass} tabular-nums`}
+                />
+              </div>
+            </div>
+            {tkTimeError && (
+              <p className="text-[11px] font-medium text-[#B25C4F] dark:text-[#F0AEA2]">
+                {tkTimeError}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="tk-desc" className={labelClass}>Details (optional)</label>
+            <textarea
+              id="tk-desc"
+              rows={2}
+              maxLength={600}
+              value={tkDesc}
+              onChange={(e) => setTkDesc(e.target.value)}
+              placeholder="Add context or next steps..."
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="tk-notes" className={labelClass}>Notes (optional)</label>
+            <textarea
+              id="tk-notes"
+              rows={2}
+              maxLength={600}
+              value={tkNotes}
+              onChange={(e) => setTkNotes(e.target.value)}
+              placeholder="Links, reminders, or extra notes..."
+              className={inputClass}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 pt-1">
+            <label className="flex items-center gap-2 text-xs text-ink-muted cursor-pointer">
+              <input
+                type="checkbox"
+                checked={tkTopThree}
+                onChange={(e) => setTkTopThree(e.target.checked)}
+                className="accent-[#C2945B]"
+              />
+              Pin to Top 3
+            </label>
+            <label className="flex items-center gap-2 text-xs text-ink-muted cursor-pointer">
+              <input
+                type="checkbox"
+                checked={tkCompleted}
+                onChange={(e) => setTkCompleted(e.target.checked)}
+                className="accent-[#789783]"
+              />
+              Completed
+            </label>
+          </div>
+
+          <div className="flex items-center justify-between pt-2 border-t border-line/70">
+            {editingTask ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setTaskModalOpen(false);
+                  setDeletingTask(editingTask);
+                }}
+                className="text-sm text-[#B25C4F] hover:underline"
+              >
+                Delete task
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTaskModalOpen(false);
+                  setEditingTask(null);
+                }}
+                className="px-4 py-2 text-sm text-ink-muted hover:text-ink"
+              >
+                Cancel
+              </button>
+              <button type="submit" className={primaryBtnClass}>
+                Save task
+              </button>
+            </div>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deletingTask)}
+        onClose={() => setDeletingTask(null)}
+        title="Delete task?"
+        message={`Remove "${deletingTask?.title}" from your planner?`}
+        confirmLabel="Delete"
+        destructive
+        onConfirm={async () => {
+          if (deletingTask) {
+            await deleteTask(deletingTask.id);
+            setEditingTask(null);
+          }
         }}
       />
     </div>
