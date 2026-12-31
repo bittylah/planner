@@ -52,7 +52,10 @@ type CalendarView = 'day' | 'week' | 'month' | 'agenda';
 const HOURS = Array.from({ length: 24 }, (_, i) => i); // 12:00 AM – 11:59 PM (rows cover 0:00 – 24:00)
 const GRID_START_HOUR = HOURS[0];
 const GRID_END_HOUR = HOURS[HOURS.length - 1] + 1;
-const HOUR_ROW_HEIGHT = 56; // matches Tailwind h-14
+const HOUR_ROW_HEIGHT = 64; // matches Tailwind h-16
+const MIN_EVENT_HEIGHT = 22; // enough for a readable single-line label
+const EVENT_VERTICAL_GAP = 2;
+const GRID_TOTAL_HEIGHT = (GRID_END_HOUR - GRID_START_HOUR) * HOUR_ROW_HEIGHT;
 
 interface PositionedEvent {
   event: PlannerEvent;
@@ -68,45 +71,56 @@ function layoutDayEvents(dayEvents: PlannerEvent[]): PositionedEvent[] {
     .map((ev) => {
       const start = Math.max(GRID_START_HOUR, ev.startHour);
       const end = Math.min(GRID_END_HOUR, ev.startHour + Math.max(1 / 60, ev.durationHours));
-      return { ev, start, end };
+      if (end <= start) return null;
+      const rawTop = (start - GRID_START_HOUR) * HOUR_ROW_HEIGHT;
+      const rawHeight = (end - start) * HOUR_ROW_HEIGHT;
+      const heightPx = Math.max(MIN_EVENT_HEIGHT, rawHeight - EVENT_VERTICAL_GAP);
+      const topPx = Math.max(0, Math.min(GRID_TOTAL_HEIGHT - heightPx, rawTop));
+      const visualBottom = topPx + heightPx + EVENT_VERTICAL_GAP;
+      return { ev, topPx, heightPx, visualBottom };
     })
-    .filter(({ start, end }) => end > start)
-    .sort((a, b) => a.start - b.start || b.end - a.end);
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .sort((a, b) => a.topPx - b.topPx || b.heightPx - a.heightPx);
 
   const positioned: PositionedEvent[] = [];
-  let cluster: { ev: PlannerEvent; start: number; end: number; col: number }[] = [];
-  let clusterEnd = -Infinity;
+  let cluster: {
+    ev: PlannerEvent;
+    topPx: number;
+    heightPx: number;
+    visualBottom: number;
+    col: number;
+  }[] = [];
+  let clusterBottom = -Infinity;
 
   const flushCluster = () => {
     if (cluster.length === 0) return;
     const colCount = Math.max(...cluster.map((c) => c.col)) + 1;
     for (const item of cluster) {
-      const topPx = (item.start - GRID_START_HOUR) * HOUR_ROW_HEIGHT;
-      const heightPx = Math.max(20, (item.end - item.start) * HOUR_ROW_HEIGHT - 1);
       positioned.push({
         event: item.ev,
-        topPx,
-        heightPx,
+        topPx: item.topPx,
+        heightPx: item.heightPx,
         col: item.col,
         colCount,
       });
     }
     cluster = [];
-    clusterEnd = -Infinity;
+    clusterBottom = -Infinity;
   };
 
+  // Detect collisions against rendered pixel bounds (not just mathematical end times)
+  // so short events enforced with MIN_EVENT_HEIGHT never cover adjacent events.
   for (const item of timed) {
-    if (cluster.length > 0 && item.start >= clusterEnd) {
+    if (cluster.length > 0 && item.topPx >= clusterBottom - 0.5) {
       flushCluster();
     }
-    // Find first free lane in current cluster
     const usedCols = new Set(
-      cluster.filter((c) => c.end > item.start).map((c) => c.col)
+      cluster.filter((c) => c.visualBottom > item.topPx + 0.5).map((c) => c.col)
     );
     let col = 0;
     while (usedCols.has(col)) col++;
     cluster.push({ ...item, col });
-    clusterEnd = Math.max(clusterEnd, item.end);
+    clusterBottom = Math.max(clusterBottom, item.visualBottom);
   }
   flushCluster();
 
@@ -567,7 +581,7 @@ export function PlannerView() {
                     {HOURS.map((h) => (
                       <div
                         key={h}
-                        className="h-14 pr-2 pt-1 text-right text-[11px] text-ink-muted tabular-nums border-b border-line/60"
+                        className="h-16 pr-2 pt-1 text-right text-[11px] text-ink-muted tabular-nums border-b border-line/60"
                       >
                         {formatHour(h, timeFmt)}
                       </div>
@@ -586,47 +600,58 @@ export function PlannerView() {
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={() => void handleDropEvent(dk, h)}
                             aria-label={`Add event on ${dk} at ${formatHour(h, timeFmt)}`}
-                            className="block w-full h-14 border-b border-line/60 hover:bg-soft-green/25 transition-colors text-left"
+                            className="block w-full h-16 border-b border-line/60 hover:bg-soft-green/25 transition-colors text-left"
                           />
                         ))}
                         {positionedEvs.map(({ event: ev, topPx, heightPx, col, colCount }) => {
                           const widthPct = 100 / colCount;
                           const leftPct = col * widthPct;
+                          const isCompact = heightPx < 36;
+                          const isNarrow = colCount > 1;
+                          const inset = isNarrow ? 2 : 4;
+                          const timeRange = `${formatHour(ev.startHour, timeFmt)} – ${formatHour(
+                            ev.startHour + ev.durationHours,
+                            timeFmt
+                          )}`;
                           return (
                             <div
                               key={ev.id}
                               draggable
+                              title={`${ev.title} · ${timeRange} (${formatDuration(ev.durationHours)})`}
                               onDragStart={() => setDragEventId(ev.id)}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 openEditEvent(ev);
                               }}
-                              className={`absolute rounded-xl px-2.5 text-white shadow-xs cursor-pointer hover:brightness-105 transition-all overflow-hidden ${
-                                heightPx < 36 ? 'py-0.5 flex items-center gap-1.5' : 'py-1.5'
+                              className={`absolute border border-white/15 text-white shadow-xs cursor-pointer hover:brightness-105 hover:z-10 transition-all overflow-hidden ${
+                                isCompact
+                                  ? 'rounded-lg px-1.5 py-0 flex items-center gap-1'
+                                  : 'rounded-xl px-2.5 py-1.5'
                               }`}
                               style={{
                                 top: `${topPx}px`,
                                 height: `${heightPx}px`,
-                                left: `calc(${leftPct}% + 4px)`,
-                                width: `calc(${widthPct}% - 8px)`,
+                                left: `calc(${leftPct}% + ${inset}px)`,
+                                width: `calc(${widthPct}% - ${inset * 2}px)`,
                                 backgroundColor: ev.color || '#789783',
                               }}
                             >
-                              <p className="text-xs font-semibold truncate leading-tight">
-                                {ev.title}
-                              </p>
                               <p
-                                className={`text-[10px] opacity-85 tabular-nums truncate ${
-                                  heightPx < 36 ? 'shrink-0' : ''
+                                className={`font-semibold truncate ${
+                                  isCompact ? 'text-[11px] leading-none min-w-0' : 'text-xs leading-tight'
                                 }`}
                               >
-                                {heightPx < 36
-                                  ? formatHour(ev.startHour, timeFmt)
-                                  : `${formatHour(ev.startHour, timeFmt)} – ${formatHour(
-                                      ev.startHour + ev.durationHours,
-                                      timeFmt
-                                    )}`}
+                                {ev.title}
                               </p>
+                              {!(isNarrow && isCompact) && (
+                                <p
+                                  className={`text-[10px] opacity-85 tabular-nums truncate ${
+                                    isCompact ? 'shrink-0 leading-none' : ''
+                                  }`}
+                                >
+                                  {isCompact ? formatHour(ev.startHour, timeFmt) : timeRange}
+                                </p>
+                              )}
                             </div>
                           );
                         })}
@@ -672,7 +697,7 @@ export function PlannerView() {
                     {HOURS.map((h) => (
                       <div
                         key={h}
-                        className="h-14 pr-3 pt-1 text-right text-xs text-ink-muted tabular-nums border-b border-line/60"
+                        className="h-16 pr-3 pt-1 text-right text-xs text-ink-muted tabular-nums border-b border-line/60"
                       >
                         {formatHour(h, timeFmt)}
                       </div>
@@ -689,7 +714,7 @@ export function PlannerView() {
                         onDragOver={(e) => e.preventDefault()}
                         onDrop={() => void handleDropEvent(dk, h)}
                         aria-label={`Add event on ${dk} at ${formatHour(h, timeFmt)}`}
-                        className="group flex items-center justify-end w-full h-14 px-3 border-b border-line/60 hover:bg-soft-green/25 transition-colors text-left"
+                        className="group flex items-center justify-end w-full h-16 px-3 border-b border-line/60 hover:bg-soft-green/25 transition-colors text-left"
                       >
                         <span className="text-xs text-ink-muted opacity-0 group-hover:opacity-100 transition-opacity">
                           + Add
@@ -700,39 +725,49 @@ export function PlannerView() {
                     {positionedEvs.map(({ event: ev, topPx, heightPx, col, colCount }) => {
                       const widthPct = 100 / colCount;
                       const leftPct = col * widthPct;
+                      const isCompact = heightPx < 38;
                       const showMeta = heightPx >= 46;
+                      const inset = colCount > 1 ? 3 : 6;
+                      const timeRange = `${formatHour(ev.startHour, timeFmt)} – ${formatHour(
+                        ev.startHour + ev.durationHours,
+                        timeFmt
+                      )}`;
                       return (
                         <div
                           key={ev.id}
                           draggable
+                          title={`${ev.title} · ${timeRange} (${formatDuration(ev.durationHours)})`}
                           onDragStart={() => setDragEventId(ev.id)}
                           onClick={(e) => {
                             e.stopPropagation();
                             openEditEvent(ev);
                           }}
-                          className={`absolute rounded-xl px-3.5 text-white shadow-sm cursor-pointer hover:brightness-105 transition-all overflow-hidden ${
-                            heightPx < 38
-                              ? 'py-0.5 flex items-center gap-2'
-                              : 'py-2 flex flex-col justify-start'
+                          className={`absolute border border-white/15 text-white shadow-sm cursor-pointer hover:brightness-105 hover:z-10 transition-all overflow-hidden ${
+                            isCompact
+                              ? 'rounded-lg px-2.5 py-0 flex items-center gap-2'
+                              : 'rounded-xl px-3.5 py-2 flex flex-col justify-start'
                           }`}
                           style={{
                             top: `${topPx}px`,
                             height: `${heightPx}px`,
-                            left: `calc(${leftPct}% + 6px)`,
-                            width: `calc(${widthPct}% - 12px)`,
+                            left: `calc(${leftPct}% + ${inset}px)`,
+                            width: `calc(${widthPct}% - ${inset * 2}px)`,
                             backgroundColor: ev.color || '#789783',
                           }}
                         >
-                          <p className="text-sm font-semibold leading-snug truncate">
+                          <p
+                            className={`font-semibold truncate ${
+                              isCompact ? 'text-xs leading-none min-w-0' : 'text-sm leading-snug'
+                            }`}
+                          >
                             {ev.title}
                           </p>
                           <p
-                            className={`text-xs opacity-90 tabular-nums truncate ${
-                              heightPx < 38 ? 'shrink-0' : ''
+                            className={`opacity-90 tabular-nums truncate ${
+                              isCompact ? 'text-[11px] leading-none shrink-0' : 'text-xs'
                             }`}
                           >
-                            {formatHour(ev.startHour, timeFmt)} –{' '}
-                            {formatHour(ev.startHour + ev.durationHours, timeFmt)}
+                            {timeRange}
                             {showMeta ? ` · ${formatDuration(ev.durationHours)} · ${ev.category}` : ''}
                           </p>
                           {ev.location && heightPx >= 72 && (
